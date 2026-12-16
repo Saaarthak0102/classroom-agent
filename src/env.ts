@@ -9,10 +9,10 @@ export const sh = async (...cmd: string[]) => {
 };
 
 export async function typst(dir: string, src: string, out: string) {
-  const local = Bun.which("typst"), fonts = existsSync(`${cfg}/fonts`) ? `${cfg}/fonts` : null;
-  const args = ["compile", ...(fonts ? ["--font-path", local ? fonts : "/fonts"] : []), src, out];
+  const local = Bun.which("typst"), fonts = existsSync(`${cfg}/fonts`) ? `${cfg}/fonts` : null, pkgs = `${import.meta.dir}/mitex`;
+  const args = ["compile", "--package-cache-path", local ? pkgs : "/pkgs", ...(fonts ? ["--font-path", local ? fonts : "/fonts"] : []), src, out];
   const p = Bun.spawn(local ? [local, ...args] : ["docker", "run", "--rm", "--network", "none", "-u", `${process.getuid!()}`, "-v", `${dir}:/w`,
-    ...(fonts ? ["-v", `${fonts}:/fonts:ro`] : []), "-w", "/w", "ghcr.io/typst/typst:latest", ...args], { cwd: dir, stderr: "pipe" });
+    "-v", `${pkgs}:/pkgs:ro`, ...(fonts ? ["-v", `${fonts}:/fonts:ro`] : []), "-w", "/w", "ghcr.io/typst/typst:latest", ...args], { cwd: dir, stderr: "pipe" });
   if (await p.exited) throw new Error(await new Response(p.stderr).text());
 }
 
