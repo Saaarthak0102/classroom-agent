@@ -16,11 +16,13 @@ const runners: Record<string, { image: string; cmd: (i: Item) => string }> = {
 
 export type Result = Item & { out: string; ok: boolean; flag?: string; shots?: string[] };
 
-const canRun = (lang: string) => lang === "nodered" || lang === "android" || !!runners[lang];
+const isCode = (i: Item) => i.kind !== "text";
+const canRun = (i: Item) => isCode(i) && (i.lang === "nodered" || i.lang === "android" || !!runners[i.lang]);
 
 export async function exec(dir: string, i: Item, env: Env): Promise<Result> {
+  if (!isCode(i)) return { ...i, out: "", ok: true };
   const r = runners[i.lang];
-  if (!canRun(i.lang)) return { ...i, out: `no runner for ${i.lang}`, ok: false };
+  if (!canRun(i)) return { ...i, out: `no runner for ${i.lang}`, ok: false };
   const sub = `q${i.n.replace(/\W/g, "")}`, q = `${dir}/${sub}`;
   await rm(q, { recursive: true, force: true });
   await mkdir(q, { recursive: true });
@@ -38,7 +40,7 @@ export async function exec(dir: string, i: Item, env: Env): Promise<Result> {
 }
 
 async function execAll(dir: string, items: Item[], env: Env) {
-  const apps = items.filter(i => i.lang === "android");
+  const apps = items.filter(i => isCode(i) && i.lang === "android");
   const built = apps.length ? await runAndroid(dir, apps).catch(e => new Map(apps.map(i => [i.n, { out: (e as Error).message, ok: false, shots: [] as string[] }]))) : new Map();
   const out: Result[] = [];
   for (const i of items) out.push(built.has(i.n) ? { ...i, ...built.get(i.n)! } : await exec(dir, i, env));
@@ -58,11 +60,11 @@ export async function solve(id: string) {
     const passed = new Set<string>();
     for (let t = 0; ; t++) {
       flags = await check(res.filter(r => !passed.has(r.n)), passed);
-      const bad = res.filter(r => flags.has(r.n) && canRun(r.lang));
+      const bad = res.filter(r => flags.has(r.n) && canRun(r));
       if (!bad.length || t === 2) break;
       const fix = await gemini([{ role: "user", parts: [{ text:
         `Fix these programs. Return only the fixed items.\n${bad.map(b => `## ${b.n} ${b.lang} ${b.file}\n${b.question}\n${b.code}\n--- output\n${b.out}\n--- problem\n${flags.get(b.n)}`).join("\n\n")}` }] }]);
-      for (const f of await execAll(work, fix.items.filter(f => res.some(r => r.n === f.n)), env)) res[res.findIndex(r => r.n === f.n)] = f;
+      for (const f of await execAll(work, fix.items.filter(f => res.some(r => r.n === f.n && isCode(r))).map(f => ({ ...f, kind: "code" as const })), env)) res[res.findIndex(r => r.n === f.n)] = f;
     }
   } finally {
     await down(env);
@@ -87,8 +89,9 @@ Do not recompute counts, sums or other arithmetic yourself; only flag numbers th
 Flag only clear problems, not style. Keep reasons to one short sentence naming the exact problem.`;
 
 async function check(res: Result[], passed: Set<string>) {
-  const flags = new Map(res.filter(r => !r.ok).map(r => [r.n, `failed to compile or run:\n${r.out.slice(0, 1500)}`]));
-  const ran = res.filter(r => r.ok);
+  const code = res.filter(isCode);
+  const flags = new Map(code.filter(r => !r.ok).map(r => [r.n, `failed to compile or run:\n${r.out.slice(0, 1500)}`]));
+  const ran = code.filter(r => r.ok);
   if (!ran.length) return flags;
   const v = await gemini<{ items: { n: string; pass: boolean; reason: string }[] }>([{ role: "user", parts: [{ text:
     ran.map(r => `## ${r.n}\n${r.question}\n--- code\n${r.code}\n--- output\n${r.out.slice(0, 3000)}`).join("\n\n") }] }], verdicts, judge);
