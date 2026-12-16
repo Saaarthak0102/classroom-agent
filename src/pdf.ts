@@ -1,3 +1,4 @@
+import { rm } from "fs/promises";
 import { cfg } from "./auth";
 import { profile } from "./draft";
 import type { Result } from "./run";
@@ -5,7 +6,8 @@ import { summary } from "./nodered";
 import { strip } from "./strip";
 import { typst } from "./env";
 
-const tpl = `#let d = json("result.json")
+const tpl = `#import "@preview/mitex:0.2.8": mitext
+#let d = json("result.json")
 #let m = json("meta.json")
 #set page(margin: 2cm, numbering: "1")
 #set text(size: 10.5pt)
@@ -18,11 +20,15 @@ const tpl = `#let d = json("result.json")
 #for i in d.items [
   #block(breakable: true)[
     *Q#i.n.* #i.question.replace(regex("^\\s*Q?\\.?\\s*" + i.n + "[.):]?\\s*"), "")
-    #raw(i.code, lang: if i.lang == "nodered" { "js" } else if i.lang == "android" { "java" } else { i.lang }, block: true)
-    _Output_
-    #raw(i.out, block: true)
-    #let shots = i.at("shots", default: ())
-    #if i.lang == "android" { grid(columns: 4, gutter: 8pt, ..shots.map(s => image(s, width: 100%))) } else { for s in shots [#image(s, width: 100%)] }
+    #if i.at("kind", default: "code") == "text" [
+      #if i.at("raw", default: false) [#raw(i.body, block: true)] else [#mitext(i.body)]
+    ] else [
+      #raw(i.code, lang: if i.lang == "nodered" { "js" } else if i.lang == "android" { "java" } else { i.lang }, block: true)
+      _Output_
+      #raw(i.out, block: true)
+      #let shots = i.at("shots", default: ())
+      #if i.lang == "android" { grid(columns: 4, gutter: 8pt, ..shots.map(s => image(s, width: 100%))) } else { for s in shots [#image(s, width: 100%)] }
+    ]
   ]
   #v(6pt)
 ]
@@ -35,15 +41,38 @@ const tidy = (s: string, max = 60) => {
   return l.length > max ? [...l.slice(0, max), `... (${l.length - max} more lines)`].join("\n") : l.join("\n");
 };
 
+const fixEsc = (s: string) => s
+  .replace(/\x08/g, "\\b").replace(/\x0c/g, "\\f").replace(/\r(?!\n)/g, "\\r").replace(/\t(?=[a-zA-Z])/g, "\\t")
+  .replace(/\n(eq|abla|cong|subset|supset|leftarrow|rightarrow)(?![a-zA-Z])/g, "\\n$1");
+
 export async function pdf(id: string, course: string, title: string) {
   const dir = `${cfg}/runs/${id}`;
-  const r: { lang: string; items: Result[] } = await Bun.file(`${dir}/result.json`).json();
-  r.items.forEach(i => ((i.out = tidy(i.out)), (i.lang ??= r.lang), (i.code = i.lang === "nodered" ? summary(i.code) : strip(i.lang === "android" ? appCode(i.code) : i.code, i.lang))));
+  const r: { lang: string; items: (Result & { raw?: boolean })[] } = await Bun.file(`${dir}/result.json`).json();
+  r.items.forEach(i => i.kind === "text"
+    ? ((i.body = fixEsc(i.body ?? "")), (i.raw = /\\(iftypst|includegraphics|newcommand|renewcommand|providecommand|newenvironment)(?![a-zA-Z])/.test(i.body)))
+    : ((i.out = tidy(i.out)), (i.lang ??= r.lang), (i.code = i.lang === "nodered" ? summary(i.code) : strip(i.lang === "android" ? appCode(i.code) : i.code, i.lang))));
   await Bun.write(`${dir}/result.json`, JSON.stringify(r));
   await Bun.write(`${dir}/meta.json`, JSON.stringify({ ...profile, course, title }));
   await Bun.write(`${dir}/doc.typ`, tpl);
-  const out = `${dir}/${title.replace(/[^\w-]+/g, "_")}_${profile.roll}.pdf`;
-  await typst(dir, "doc.typ", out.slice(dir.length + 1));
+  const name = `${title.replace(/[^\w-]+/g, "_")}_${profile.roll}.pdf`, out = `${dir}/${name}`;
+  try {
+    await typst(dir, "doc.typ", name);
+  } catch (e) {
+    if (!r.items.some(i => i.kind === "text" && !i.raw)) throw e;
+    for (let k = 0; k < r.items.length; k++) {
+      const i = r.items[k]!;
+      if (i.kind !== "text" || i.raw) continue;
+      await Bun.write(`${dir}/probe.typ`, `#import "@preview/mitex:0.2.8": mitext\n#let d = json("result.json")\n#mitext(d.items.at(${k}).body)\n`);
+      await typst(dir, "probe.typ", "probe.pdf").catch(() => (i.raw = true));
+    }
+    await Promise.all(["probe.typ", "probe.pdf"].map(f => rm(`${dir}/${f}`, { force: true })));
+    await Bun.write(`${dir}/result.json`, JSON.stringify(r));
+    await typst(dir, "doc.typ", name).catch(async () => {
+      r.items.forEach(i => { if (i.kind === "text") i.raw = true; });
+      await Bun.write(`${dir}/result.json`, JSON.stringify(r));
+      await typst(dir, "doc.typ", name);
+    });
+  }
   return out;
 }
 
