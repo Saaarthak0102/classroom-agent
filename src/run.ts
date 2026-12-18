@@ -101,7 +101,7 @@ export async function check(res: Result[], passed: Set<string>, dir?: string) {
     if (dir && !/\\(iftypst|includegraphics|newcommand|renewcommand|providecommand|newenvironment)(?![a-zA-Z])/.test(body)) {
       await Bun.write(`${dir}/probe.json`, JSON.stringify({ body }));
       await Bun.write(`${dir}/probe.typ`, `#import "@preview/mitex:0.2.8": mitext\n#mitext(json("probe.json").body)\n`);
-      const ok = await typst(dir, "probe.typ", "probe.pdf").then(() => true, () => false);
+      const ok = await typst(dir, "probe.typ", "probe.pdf", true).then(() => true, () => false);
       await Promise.all(["probe.typ", "probe.pdf", "probe.json"].map(f => rm(`${dir}/${f}`, { force: true })));
       if (!ok) { flags.set(r.n, "latex failed to render"); continue; }
     }

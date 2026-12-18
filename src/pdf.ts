@@ -7,8 +7,7 @@ import { summary } from "./nodered";
 import { strip } from "./strip";
 import { typst } from "./env";
 
-const tpl = `#import "@preview/mitex:0.2.8": mitext
-#let d = json("result.json")
+const tpl = (mitex: boolean) => `${mitex ? '#import "@preview/mitex:0.2.8": mitext\n' : ""}#let d = json("result.json")
 #let m = json("meta.json")
 #set page(margin: 2cm, numbering: "1")
 #set text(size: 10.5pt)
@@ -22,7 +21,7 @@ const tpl = `#import "@preview/mitex:0.2.8": mitext
   #block(breakable: true)[
     *Q#i.n.* #i.question.replace(regex("^\\s*Q?\\.?\\s*" + i.n + "[.):]?\\s*"), "")
     #if i.at("kind", default: "code") == "text" [
-      #if i.at("raw", default: false) [#raw(i.body, block: true)] else [#mitext(i.body)]
+      ${mitex ? '#if i.at("raw", default: false) [#raw(i.body, block: true)] else [#mitext(i.body)]' : '#raw(i.at("body", default: ""), block: true)'}
     ] else [
       #raw(i.code, lang: if i.lang == "nodered" { "js" } else if i.lang == "android" { "java" } else { i.lang }, block: true)
       _Output_
@@ -54,24 +53,27 @@ export async function pdf(id: string, course: string, title: string) {
     : ((i.out = tidy(i.out)), (i.lang ??= r.lang), (i.code = i.lang === "nodered" ? summary(i.code) : strip(i.lang === "android" ? appCode(i.code) : i.code, i.lang))));
   await Bun.write(`${dir}/result.json`, JSON.stringify(r));
   await Bun.write(`${dir}/meta.json`, JSON.stringify({ ...profile, course, title }));
-  await Bun.write(`${dir}/doc.typ`, tpl);
+  const useMitex = () => r.items.some(i => i.kind === "text" && !i.raw);
+  await Bun.write(`${dir}/doc.typ`, tpl(useMitex()));
   const name = `${title.replace(/[^\w-]+/g, "_")}_${profile.roll}.pdf`, out = `${dir}/${name}`;
   try {
-    await typst(dir, "doc.typ", name);
+    await typst(dir, "doc.typ", name, useMitex());
   } catch (e) {
-    if (!r.items.some(i => i.kind === "text" && !i.raw)) throw e;
+    if (!useMitex()) throw e;
     for (let k = 0; k < r.items.length; k++) {
       const i = r.items[k]!;
       if (i.kind !== "text" || i.raw) continue;
       await Bun.write(`${dir}/probe.typ`, `#import "@preview/mitex:0.2.8": mitext\n#let d = json("result.json")\n#mitext(d.items.at(${k}).body)\n`);
-      await typst(dir, "probe.typ", "probe.pdf").catch(() => (i.raw = true));
+      await typst(dir, "probe.typ", "probe.pdf", true).catch(() => (i.raw = true));
     }
     await Promise.all(["probe.typ", "probe.pdf"].map(f => rm(`${dir}/${f}`, { force: true })));
     await Bun.write(`${dir}/result.json`, JSON.stringify(r));
-    await typst(dir, "doc.typ", name).catch(async () => {
+    await Bun.write(`${dir}/doc.typ`, tpl(useMitex()));
+    await typst(dir, "doc.typ", name, useMitex()).catch(async () => {
       r.items.forEach(i => { if (i.kind === "text") i.raw = true; });
       await Bun.write(`${dir}/result.json`, JSON.stringify(r));
-      await typst(dir, "doc.typ", name);
+      await Bun.write(`${dir}/doc.typ`, tpl(false));
+      await typst(dir, "doc.typ", name, false);
     });
   }
   return out;
