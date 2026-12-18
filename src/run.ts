@@ -1,7 +1,7 @@
 import { mkdir, readdir, rm } from "fs/promises";
 import { cfg } from "./auth";
 import { draft, gemini, type Draft, type Item } from "./draft";
-import { down, up, type Env } from "./env";
+import { down, typst, up, type Env } from "./env";
 import { runAndroid } from "./android";
 import { runFlow } from "./nodered";
 import { strip } from "./strip";
@@ -62,7 +62,7 @@ export async function solve(id: string) {
     res.push(...await execAll(work, d.items, env));
     const passed = new Set<string>();
     for (let t = 0; ; t++) {
-      flags = await check(res.filter(r => !passed.has(r.n)), passed);
+      flags = await check(res.filter(r => !passed.has(r.n)), passed, work);
       const bad = res.filter(r => flags.has(r.n) && canRun(r));
       if (!bad.length || t === 2) break;
       const fix = await gemini([{ role: "user", parts: [{ text:
@@ -91,9 +91,22 @@ Fail an item if the code skips anything the question explicitly asks for, the ou
 Do not recompute counts, sums or other arithmetic yourself; only flag numbers that are impossible (negative IDs, overflow, NaN).
 Flag only clear problems, not style. Keep reasons to one short sentence naming the exact problem.`;
 
-async function check(res: Result[], passed: Set<string>) {
+export async function check(res: Result[], passed: Set<string>, dir?: string) {
   const code = res.filter(isCode);
   const flags = new Map(code.filter(r => !r.ok).map(r => [r.n, `failed to compile or run:\n${r.out.slice(0, 1500)}`]));
+  for (const r of res.filter(r => !isCode(r))) {
+    const body = (Array.isArray(r.body) ? r.body.join("\n") : r.body ?? "").replace(/(^|[^\\])((?:\\\\)*)%/g, "$1$2\\%");
+    if (!body.trim()) { flags.set(r.n, "empty answer"); continue; }
+    if (badCtrl(r)) { flags.set(r.n, "unescaped control character in body"); continue; }
+    if (dir && !/\\(iftypst|includegraphics|newcommand|renewcommand|providecommand|newenvironment)(?![a-zA-Z])/.test(body)) {
+      await Bun.write(`${dir}/probe.json`, JSON.stringify({ body }));
+      await Bun.write(`${dir}/probe.typ`, `#import "@preview/mitex:0.2.8": mitext\n#mitext(json("probe.json").body)\n`);
+      const ok = await typst(dir, "probe.typ", "probe.pdf").then(() => true, () => false);
+      await Promise.all(["probe.typ", "probe.pdf", "probe.json"].map(f => rm(`${dir}/${f}`, { force: true })));
+      if (!ok) { flags.set(r.n, "latex failed to render"); continue; }
+    }
+    passed.add(r.n);
+  }
   const ran = code.filter(r => r.ok);
   if (!ran.length) return flags;
   const v = await gemini<{ items: { n: string; pass: boolean; reason: string }[] }>([{ role: "user", parts: [{ text:
