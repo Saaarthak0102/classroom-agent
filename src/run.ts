@@ -17,6 +17,7 @@ const runners: Record<string, { image: string; cmd: (i: Item) => string }> = {
 export type Result = Item & { out: string; ok: boolean; flag?: string; shots?: string[] };
 
 const isCode = (i: Item) => i.kind !== "text";
+const badCtrl = (i: Item) => Array.isArray(i.body) ? i.body.some(l => /[\n\r\t\x08\x0c]/.test(l)) : /[\r\t\x08\x0c]/.test(i.body ?? "");
 const canRun = (i: Item) => isCode(i) && (i.lang === "nodered" || i.lang === "android" || !!runners[i.lang]);
 
 export async function exec(dir: string, i: Item, env: Env): Promise<Result> {
@@ -51,7 +52,9 @@ export async function solve(id: string) {
   const dir = `${cfg}/briefs/${id}`, work = `${cfg}/runs/${id}`;
   await rm(work, { recursive: true, force: true });
   await mkdir(work, { recursive: true });
-  const d: Draft = await draft(dir);
+  let d: Draft = await draft(dir);
+  if (d.items.some(i => i.kind === "text" && badCtrl(i)))
+    d = await draft(dir, "Previous draft had unescaped control characters (\\n, \\t, \\b, \\f, \\r) inside body lines. Escape every LaTeX backslash as \\\\ in JSON.");
   const env = await up(d.items);
   const res: Result[] = [];
   let flags = new Map<string, string>();
