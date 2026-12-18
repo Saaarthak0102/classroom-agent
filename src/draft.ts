@@ -36,7 +36,7 @@ Items run in order inside one shared environment with live services: MongoDB at 
 Python has pymongo, pandas, numpy, matplotlib, paho-mqtt and tabulate. Never write fallback or mock paths (try/except ImportError, fake data when a service is down), and never hard-code data that an earlier item was supposed to store.
 For each code item give: n, kind "code", lang, the question text, a filename, the full program, command-line args (empty if none), stdin (empty if none) and empty body.
 For maths, derivations, proofs or written theory questions, set kind "text", lang "other", empty file, code, args and stdin, and put the answer in body.
-Write body as plain prose with inline maths in $...$ and display maths, equations or matrices in $$...$$ (using standard LaTeX such as \\frac, \\int, \\begin{bmatrix}...\\end{bmatrix}). Always escape LaTeX backslashes in JSON (for example \\\\frac, \\\\times, \\\\begin, \\\\neq).
+Write body as plain prose with inline maths in $...$ and display maths, equations or matrices in $$...$$ (using standard LaTeX such as \\frac, \\int, \\begin{bmatrix}...\\end{bmatrix}). Write \\% for literal percent signs, and always escape LaTeX backslashes in JSON (for example \\\\frac, \\\\times, \\\\begin, \\\\neq).
 Programs must compile and run non-interactively, terminate on their own within 5 seconds, and print enough output to show they work.
 Write clean, correct, concise code. No comments.
 Name your own variables, functions and types in camelCase, short but clear (balance, lock, cond, worker). Never snake_case. Library and API names stay as they are.

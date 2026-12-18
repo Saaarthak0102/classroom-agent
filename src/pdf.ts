@@ -41,6 +41,7 @@ const tidy = (s: string, max = 60) => {
   return l.length > max ? [...l.slice(0, max), `... (${l.length - max} more lines)`].join("\n") : l.join("\n");
 };
 
+const escPct = (s: string) => s.replace(/(^|[^\\])((?:\\\\)*)%/g, "$1$2\\%");
 const fixEsc = (s: string) => s
   .replace(/\x08/g, "\\b").replace(/\x0c/g, "\\f").replace(/\r(?!\n)/g, "\\r").replace(/\t(?=[a-zA-Z])/g, "\\t")
   .replace(/\n(eq|abla|cong|subset|supset|leftarrow|rightarrow)(?![a-zA-Z])/g, "\\n$1");
@@ -49,7 +50,7 @@ export async function pdf(id: string, course: string, title: string) {
   const dir = `${cfg}/runs/${id}`;
   const r: { lang: string; items: (Result & { raw?: boolean })[] } = await Bun.file(`${dir}/result.json`).json();
   r.items.forEach(i => i.kind === "text"
-    ? ((i.body = fixEsc(i.body ?? "")), (i.raw = /\\(iftypst|includegraphics|newcommand|renewcommand|providecommand|newenvironment)(?![a-zA-Z])/.test(i.body)))
+    ? ((i.body = escPct(fixEsc(i.body ?? ""))), (i.raw = /\\(iftypst|includegraphics|newcommand|renewcommand|providecommand|newenvironment)(?![a-zA-Z])/.test(i.body)))
     : ((i.out = tidy(i.out)), (i.lang ??= r.lang), (i.code = i.lang === "nodered" ? summary(i.code) : strip(i.lang === "android" ? appCode(i.code) : i.code, i.lang))));
   await Bun.write(`${dir}/result.json`, JSON.stringify(r));
   await Bun.write(`${dir}/meta.json`, JSON.stringify({ ...profile, course, title }));
